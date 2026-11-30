@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Haze</title>
+  <script src="node_modules/cesium/Build/Cesium/Cesium.js"></script>
+  <link href="node_modules/cesium/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+  <style>
+    html, body, #globe { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  </style>
+</head>
+<body>
+  <div id="globe"></div>
+  <script>
+    // Natural Earth II imagery ships with Cesium, so no Ion token is needed.
+    const viewer = new Cesium.Viewer("globe", {
+      baseLayer: Cesium.ImageryLayer.fromProviderAsync(
+        Cesium.TileMapServiceImageryProvider.fromUrl(
+          Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII")
+        )
+      ),
+      baseLayerPicker: false,
+      geocoder: false,
+      animation: false,
+      timeline: false,
+      homeButton: false,
+      sceneModePicker: false,
+      navigationHelpButton: false,
+      fullscreenButton: false,
+      infoBox: false,
+      // The built-in Tycho-2 star cube map is low resolution. We draw catalog stars instead.
+      skyBox: false,
+      selectionIndicator: false,
+      // Credits (Cesium logo and data links) go to a detached element, so they never render.
+      creditContainer: document.createElement("div"),
+    });
+
+    // Stars: 83,479 stars to magnitude 9 from the HYG catalog (see tools/build-stars.mjs).
+    // stars.bin holds 5 floats per star: x, y, z (ICRF unit direction), magnitude, B-V color index.
+    (async () => {
+      const data = new Float32Array(await (await fetch("stars.bin")).arrayBuffer());
+      const STRIDE = 5;
+      const RADIUS = 1e9; // Meters from the camera. Farther than the Moon, nearer than the far plane.
+      const stars = viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
+
+      // B-V color index to RGB: Ballesteros' formula gives temperature, then a blackbody fit gives color.
+      // Real star colors are pale, so mix half with white.
+      function starColor(ci) {
+        const t = 4600 * (1 / (0.92 * ci + 1.7) + 1 / (0.92 * ci + 0.62)) / 100;
+        const r = t <= 66 ? 255 : 329.7 * Math.pow(t - 60, -0.1332);
+        const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * Math.pow(t - 60, -0.0755);
+        const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
+        const mix = (v) => 0.5 + 0.5 * Math.min(Math.max(v, 0), 255) / 255;
+        return [mix(r), mix(g), mix(b)];
+      }
+
+      // Stars are sorted brightest first, so the first and last magnitudes give the range.
+      const brightest = data[3], faintest = data[data.length - STRIDE + 3];
+      for (let i = 0; i < data.length; i += STRIDE) {
+        const k = (faintest - data[i + 3]) / (faintest - brightest); // 0 for the faintest star, 1 for Sirius.
+        const [r, g, b] = starColor(data[i + 4]);
+        stars.add({
+          position: new Cesium.Cartesian3(data[i] * RADIUS, data[i + 1] * RADIUS, data[i + 2] * RADIUS),
+          pixelSize: 1 + 4 * k * k,
+          color: new Cesium.Color(r, g, b, 0.12 + 0.88 * Math.pow(k, 0.7)),
+        });
+      }
+
+      // Each frame: center the star sphere on the camera (no parallax), and turn it from ICRF to Earth-fixed.
+      const rotation = new Cesium.Matrix3();
+      viewer.scene.preUpdate.addEventListener((scene, time) => {
+        if (!Cesium.CelestialFrameTransforms.computeIcrfToFixedMatrix(time, rotation)) {
+          Cesium.CelestialFrameTransforms.computeTemeToPseudoFixedMatrix(time, rotation);
+        }
+        Cesium.Matrix4.fromRotationTranslation(rotation, scene.camera.positionWC, stars.modelMatrix);
+      });
+    })();
+  </script>
+</body>
+</html>

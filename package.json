@@ -1,0 +1,11 @@
+{
+  "name": "haze",
+  "private": true,
+  "scripts": {
+    "start": "python3 -m http.server 8000",
+    "dev": "node dev.mjs"
+  },
+  "dependencies": {
+    "cesium": "1.147.0"
+  }
+}
